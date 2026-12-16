@@ -1,249 +1,95 @@
-# ⚽ Tactical Video Overlay: Automated Football Formation Recognition from Match Footage
+# Tactical Video Overlay
 
-[![Python](https://img.shields.io/badge/Python-3.10-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
-[![YOLOv8](https://img.shields.io/badge/YOLO-v8m-00FFFF.svg)](https://github.com/ultralytics/ultralytics)
-[![ByteTrack](https://img.shields.io/badge/ByteTrack-MOT-brightgreen.svg)](https://github.com/ifzhang/ByteTrack)
-[![OpenCV](https://img.shields.io/badge/OpenCV-4.x-5C3EE8.svg?logo=opencv&logoColor=white)](https://opencv.org/)
-[![Scikit-Learn](https://img.shields.io/badge/Scikit--Learn-Machine%20Learning-F7931E.svg?logo=scikit-learn&logoColor=white)](https://scikit-learn.org/)
-[![License: CC BY 4.0](https://img.shields.io/badge/License-CC_BY_4.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
+**Evaluating Temporal Memory for Stabilizing Football Formation Labels in Broadcast Video**
 
-Official implementation and evaluation benchmark for the paper:  
-**"Deep Learning-Based Tactical Analysis: Automated Formation Recognition from Football Match Footage"**  
-*Nasy’an Taufiq Al Ghifari & Chesta Yurcel Zebada (Universitas Muhammadiyah Yogyakarta, 2026)*
+Chesta Yurcel Zebada and Nasy'an Taufiq Al Ghifari, Universitas Muhammadiyah Yogyakarta
 
----
+This repository supports the journal manuscript. The reproducibility snapshot is tagged `sivp-replay-v1`. The code separates candidate generation from the choice of what to display when a candidate fails validation.
 
-## 📌 Project Overview
+## Reproduce the paper from Online Resource 1
 
-Tactical analysis in modern football increasingly demands fast, objective, and interpretable formation recognition directly from broadcast video feeds. However, single-camera footage (Tactical Cam) poses severe challenges: dynamic camera panning, perspective distortion, severe multi-player occlusions, and **partial observability** (players moving outside the frame).
+Use Python 3.10 or later. The replay uses the standard library and runs without a GPU, video files or detector weights. The authors supply `ESM_1.zip` separately as Online Resource 1. Point the command at your copy of that archive. The repository contains the primary annotations and aggregate results. Full frame logs and SNGS-009 annotations are in the supplement.
 
-This project introduces a lightweight, broadcast-based tactical analysis pipeline that generates a **Tactical Video Overlay** — a stable, 2D graphical augmentation rendered directly on match footage — displaying:
-1. Individual player tracking ellipses with team classification.
-2. Independent goalkeeper localization.
-3. Clean, intra-line structural tactical mesh connecting players in the same tactical corridor.
-4. Real-time dynamic formation triples (e.g., `4-3-3`, `4-4-2`, `3-5-2`) validated through a finite-state **Temporal Memory Mechanism**.
-
-> **Terminology Note:** Following standard computer vision and HCI taxonomies (Billinghurst et al., 2014), the visual output is formally termed a **tactical video overlay** (2D graphical augmentation in video image space), rather than Augmented Reality (AR) in the strict sense, as it operates without 3D geometric scene registration or physical world interactivity.
-
----
-
-## 🏛️ Pipeline Architecture
-
-```
-[ Broadcast Tactical Video ]
-             │
-             ▼
-     ┌───────────────┐
-     │ YOLOv8m (640) │ ──► Detects: player, goalkeeper, referee, ball
-     └───────────────┘
-             │
-             ▼
-     ┌───────────────┐
-     │   ByteTrack   │ ──► Kalman Filter trajectory association (IoU = 0.6)
-     └───────────────┘     Eliminates visual flickering & handles brief occlusions
-             │
-             ├──────────────────────────┐
-             ▼                          ▼
-      [ Referee Filter ]         [ Goalkeeper ]
-      (Excluded from lines)      (Yellow AR indicator)
-             │
-             ▼
-┌─────────────────────────┐
-│ Hierarchical K-Means    │
-│  ├─ Stage 1 (k=2)       │ ──► Team Separation via illumination-invariant chromaticity
-│  │                            with centroid adaptation & 15-frame Track voting
-│  └─ Stage 2 (k=3)       │ ──► Spatial corridor segmentation on X-axis (Def / Mid / Att)
-└─────────────────────────┘     with 15-frame ordinal line voting
-             │
-             ▼
-┌─────────────────────────┐
-│ Temporal Memory Gate    │ ──► Four-State Machine: Update / Hold / Latch / Unknown
-│  ├─ Valid Gate: N == 10 │
-│  ├─ Valid Dictionary 𝒟 │ ──► Rejects tactical anomalies (e.g. 1-2-7, 2-2-6)
-│  └─ Timeout (T_max=150) │ ──► Latches valid state; falls back to '---' (UNKNOWN) on stale
-└─────────────────────────┘
-             │
-             ▼
-[ Tactical Video Overlay Output ] ──► Ellipses + Structural Lines + Dynamic Formation Text
-```
-
----
-
-## ✨ Key Technical Contributions
-
-1. **Lightweight Broadcast-Based Pipeline:** Operates on single-camera broadcast video without requiring multi-camera setups or computationally prohibitive Graph Neural Networks / Transformers. Measured throughput is **20.3 FPS** (including full video decode/encode I/O) on a laptop GPU (RTX 4060).
-2. **Hierarchical Unsupervised K-Means:**
-   - **Stage 1 (Team Clustering, $k=2$):** Extracts illumination-invariant normalized chromaticity $\frac{(r,g,b)}{r+g+b}$ from chest ROI ($25\%-65\%$ bbox height). Features smooth centroid adaptation (every 30 frames), collapse auto-retraining, and 15-frame Track ID majority voting.
-   - **Stage 2 (Spatial Clustering, $k=3$):** Exploits horizontal density on foot coordinates to cluster outfield players into Defense $\to$ Midfield $\to$ Attack. Outperforms Nearest-Neighbor mesh (which creates chaotic criss-cross lines) and DBSCAN (which fails under non-uniform inter-line density).
-3. **Finite-State Temporal Memory Mechanism:**
-   Overcomes detector false negatives and partial camera observability through an explicit 4-state transition machine:
-   - **Update ($\text{valid} \land f \neq \hat{y}$):** Updates displayed formation and resets stale timer $\tau \leftarrow 0$.
-   - **Hold ($\text{valid} \land f = \hat{y}$):** Retains label, timer remains at 0.
-   - **Latch ($\neg \text{valid} \land \tau < T_{max}$):** Holds previous valid formation while counting stale frames $\tau \leftarrow \tau + 1$.
-   - **Unknown ($\tau \ge T_{max}$):** After timeout ($T_{max} = 150$ frames $\approx 5.0$ s), explicitly displays `---` (`UNKNOWN`) to prevent displaying obsolete tactical information.
-4. **Valid Formation Dictionary ($\mathcal{D}$):**
-   $$\mathcal{D} = \{(n_b, n_m, n_f) \mid n_b + n_m + n_f = 10, \; n_b \in \{3,4,5\}, \; n_f \in \{1,2,3,4\}\}$$
-   Restricts formation updates strictly to recognized tactical structures, rejecting mathematically compliant yet tactically impossible clusters.
-
----
-
-## 📊 Experimental Results & Ablation Study
-
-Evaluated on **1,258 valid instances** ($|\mathcal{V}| = 1,258$) across **1,000 systematically sampled frames** (2,000 team-frame pairs) from high-definition broadcast footage against manual phase-based expert Ground Truth.
-
-### Ablation Study (Quantitative Comparison)
-
-| Configuration | Detection mAP@0.50 | Full Pipeline FPS | Formation Accuracy (Exact-Match) | Formation Accuracy ($\pm 1$ Player) | ULCR (Label Changes / 100 fr) | SLF (Stale Label Fraction) | Transition Detection Rate (TDR) |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **YOLOv8 Baseline** | 97.7% | 35.0 | N/A | N/A | N/A | N/A | N/A |
-| **+ ByteTrack** | 97.7% | 31.0 | N/A | N/A | N/A | N/A | N/A |
-| **+ K-Means (Instantaneous)** | 97.7% | 29.0 | 14.2% | 48.5% | 16.27 | 24.0% | 16.7% |
-| **+ Temporal Memory (Ours)** | **97.7%** | **20.3** | **26.9%** | **75.0%** | **2.00** | **45.4%** | **29.6%** |
-
-*Note: FPS for Configurations 1-3 reflects core algorithmic processing; Configuration 4 represents measured end-to-end throughput including high-resolution video read/write I/O.*
-
-### Key Quantitative Findings:
-* **Accuracy Improvement:** Temporal Memory boosts exact-match formation accuracy from **14.2% $\to$ 26.9%** (a **1.9× increase**, $+12.7$ percentage points).
-* **Tolerance Accuracy:** When permitting a $\pm 1$ player ambiguity on line boundaries ($FA_{near}$), accuracy reaches **75.0%** (vs 48.5% without memory).
-* **Flickering Elimination:** Unnecessary Label Change Rate (ULCR) drops by **8.1×** (from **16.27 down to 2.00 per 100 frames**), confirming visual and tactical stability.
-* **Transition Responsiveness:** Detects tactical phase transitions with **0.0 frame delay** upon detection, increasing TDR from 16.7% to 29.6%.
-* **Honest Design Cost:** The Stale Label Fraction (SLF) of 45.4% and Coverage of 98.1% are openly reported as the intentional stability cost of latching and conservative timeout abstention during partial observability.
-
----
-
-## 🔍 Error Taxonomy Analysis
-
-Analysis of all 919 erroneous instances ($|\mathcal{V}| = 1,258$) reveals that errors are dominated by conceptual conventions rather than system failures:
-
-| Error Category | Description & Operational Definition | Count | % of $\|\mathcal{V}\|$ | Key Insight |
-|---|---|:---:|:---:|---|
-| **STALE** | Displayed label matches ground truth of previous tactical phase | 548 | 43.6% | Spatial vs. tactical phase gap: system tracks instantaneous spatial layout while GT reflects coach's intended phase role. |
-| **GESER_1_PEMAIN** | Discrepancy of exactly one player between adjacent lines ($\Sigma\|\hat{y}-g\| = 2$) | 209 | 16.6% | Positional ambiguity (e.g. holding midfielder roaming between defense and midfield). |
-| **STRUKTURAL** | Discrepancy $> 1$ player (not stale or flip) | 115 | 9.1% | Initial tracker warmup (frames 5-23) and multi-player goalmouth clumping. |
-| **ABSTAIN** | System intentionally displays `---` (`UNKNOWN`) | 24 | 1.9% | Controlled timeout after $T_{max} = 150$ frames of invalid detections. |
-| **FLIP_ORIENTASI** | Inverted formation order (e.g. 3-3-4 vs 4-3-3) | 23 | 1.8% | Side heuristic inversion during deep, sustained counter-attacks. |
-| **Exact Match** | Exact semantic match with Ground Truth | 339 | **26.9%** | Correct structural classification across all 3 lines simultaneously. |
-
----
-
-## ⚙️ Configuration Parameters
-
-Key pipeline hyperparameters as reported in Table II of the paper for full experimental reproducibility:
-
-| Module | Parameter | Value | Operational Purpose |
-|---|---|---|---|
-| **Input** | Video Resolution & Rate | 1280×720 @ 30 fps | Single-camera broadcast tactical feed |
-| **Detection** | Architecture | YOLOv8m (fine-tuned) | Trained on Roboflow `football-tactical` |
-| | Input Image Size (`imgsz`) | 640 | Preserves small/distant player features |
-| | Confidence Threshold (`conf`) | 0.15 | Maximizes micro-object recall (FP filtered by tracker) |
-| **Tracking** | Tracker | ByteTrack | Kalman Filter trajectory embedding |
-| | IoU Threshold | 0.6 | Prevents ID switches during close duels |
-| | Target Classes | player, goalkeeper | `referee` is filtered out from tactical calculation |
-| **Team Clustering** | Feature Representation | Normalized Chromaticity | $(r,g,b)/(r+g+b)$ on $20\times 20$ chest ROI |
-| | K-Means Stage 1 | $k = 2$ | `random_state=42`, `n_init=10` |
-| | Centroid Adaptation | Every 30 frames | Smoothes illumination shifts |
-| | Team Voting | 15 frames | Per-track majority voting with hysteresis |
-| **Line Clustering** | K-Means Stage 2 | $k = 3$ | Unsupervised 1D clustering along X-axis |
-| | Line Voting | 15 frames | Per-(team, Track ID) ordinal voting |
-| **Memory** | Timeout ($T_{max}$) | 150 frames ($\approx 5$ s) | Latches last valid label; emits `---` when exceeded |
-| | Seed | 42 | Ensures fully deterministic K-Means runs |
-
----
-
-## 📁 Repository Structure
-
-```
-Tactical-Video-Overlay/
-├── ar_taktik.py              # Main inference script (v5 with voting & temporal memory)
-├── train_lokal.py            # Initial training script (YOLOv8m, 70 epochs)
-├── finetune.py               # Fine-tuning script with referee class (30 epochs)
-├── data.yaml                 # Dataset configuration (4 classes)
-│
-├── buat_gt_template.py       # Frame extraction & ground truth template generator
-├── evaluate_formation.py     # Quantitative evaluation & ablation study calculator
-├── investigasi_fa.py         # Error taxonomy & failure mode analyzer
-│
-├── gt_template.csv           # Ground truth benchmark annotations (1,000 frames)
-├── hasil_evaluasi.csv        # Evaluated quantitative metrics summary
-│
-├── requirements.txt          # Python dependencies
-├── .gitignore                # Optimized Git exclusion rules
-└── README.md                 # Project documentation
-```
-
----
-
-## 🚀 Getting Started
-
-### 1. Prerequisites
-* Python 3.10+
-* NVIDIA GPU with CUDA support (tested on RTX 4060, 16 GB RAM)
-
-### 2. Installation
 ```bash
-# Clone the repository
 git clone https://github.com/chestayurcel/Tactical-Video-Overlay--Automated-Football-Formation-Recognition.git
 cd Tactical-Video-Overlay--Automated-Football-Formation-Recognition
-
-# Create and activate virtual environment
-python -m venv venv
-
-# Windows:
-venv\Scripts\activate
-# Linux/macOS:
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
+git switch --detach sivp-replay-v1
+python replay_esm.py /path/to/ESM_1.zip --out-dir runs/replay
 ```
 
-### 3. Running Tactical Video Overlay
-1. Place your target tactical video in the project directory as `video_utama.mp4` (or update `video_path` in [`ar_taktik.py`](file:///c:/Users/HP/Semester%206/AI%20Terapan/Football_AI_Project/ar_taktik.py)).
-2. Ensure the fine-tuned model weights are located at:
-   `runs/detect/runs/detect/Hasil_Finetune/Model_Dengan_Wasit-3/weights/best.pt`
-3. Execute the pipeline:
-   ```bash
-   python ar_taktik.py
-   ```
-4. The augmented video will be generated as `tactical_formation.avi` and frame-by-frame logs stored in `log_formasi_per_frame.csv`.
+[replay_esm.py](replay_esm.py) reads candidates and player counts in frame order, starts each team with empty memory and evaluates outputs against the manual annotations. It checks validation, every invalid-run counter, the 4 s and 5 s labels and states, all 24 sensitivity rows and all 26 display-change rows. A mismatch raises an error. Omit `--out-dir` for a read-only check.
 
-### 4. Running Formation Evaluation Benchmark
-To reproduce the ablation study and evaluate accuracy against the 1,000-frame ground truth dataset:
+The SHA-256 digest of the `ESM_1.zip` file tested with this release is `e892adda8786e08f09036e4a8f2e9629ea9dccd835d3e846c7808a26d9fbcfda`. Repacking a ZIP can change this digest even if the CSVs are identical.
+
+| Manuscript | Where to check |
+|---|---|
+| Table 1 | [Primary comparison](hasil_evaluasi.csv) and the regenerated `hasil_evaluasi.csv`. The diagnostics in the output directory include per-interval changes and transition windows. |
+| Tables 2 and 3 | Console output for the mutually exclusive error categories and retention durations. |
+| Tables 4 and 5 | [Timeout results](results/timeout_results.csv) for both annotation subsets and all durations. Zero denotes validation alone. |
+| Display continuity | [Changes in the display](results/display_changes.csv) split into appearances, disappearances and direct switches. The mode column identifies each baseline. |
+
+## Results and interpretation
+
+Each row uses all evaluable L1 and L2 frame–team pairs for that clip. ULCR counts changes per 100 eligible frame-to-frame steps. Percentages below are rounded from counts.
+
+| Clip | Configuration | Coverage | Exact | Within one player | Stale | ULCR |
+|---|---|---:|---:|---:|---:|---:|
+| Primary (1,258) | Instantaneous | 100.0% | 14.2% | 42.8% | 24.0% | 16.26 |
+| Primary | Validation only | 49.8% | 14.2% | 39.4% | 24.0% | 8.62 |
+| Primary | Validation + 4 s | 97.5% | 26.9% | 75.0% | 44.8% | 2.04 |
+| SNGS-009 (87) | Validation only | 2.3% | 0.0% | 2.3% | 0.0% | 2.85 |
+| SNGS-009 | Validation + 4 s | 50.6% | 6.9% | 29.9% | 0.0% | 1.63 |
+
+On the primary clip, memory reduced changes to or from a blank display from 345 to 4. Direct switches rose from 35 to 86 as more labels became visible. On the 1,966 steps where both methods showed labels in both frames, they made the same 35 switches. SNGS-009 had only one such common step. Its six exact matches came from one L2 episode.
+
+The original runs logged a five-second timeout. The journal experiment replayed 1–5 s on each fixed stream. Three, four and five seconds gave identical exact matches. Four seconds reduced interruptions relative to three. The fifth second added eight stale outputs on the primary clip and seven on SNGS-009. We selected four seconds for continuity using these same clips. This choice is exploratory.
+
+### Rules used in the evaluation
+
+- **Instantaneous decoding** returns the available candidate. **Validation** requires ten outfield players and a candidate in the eleven-entry dictionary in [ar_taktik.py](ar_taktik.py).
+- Every valid candidate resets the counter, including a repeated formation. The previous label is retained only while the run of invalid frames is shorter than the timeout. At 30 fps the four-second limit is 120 frames. At 25 fps it is 100.
+- **Tolerance** includes exact matches. Both triples must contain ten players and their L1 distance must be 0 or 2. The primary result is 944/1,258. The 209 one-player shifts in Table 2 exclude higher-priority error categories.
+- **Stale** means the current output is incorrect and matches an earlier eligible annotation of that team. Of the 563 stale cases at four seconds, 261 were retained and 302 came from current candidates. Table 2 assigns 23 of the 563 to reversed order before counting the remaining 540 as stale.
+- **L1** denotes full visibility and **L2** a formation inferred from partial visibility. L3 is excluded. For L1 alone, L2 and L3 both break eligible intervals. The history for stale labels uses earlier annotations in the selected subset and persists across gaps. An empty conditional percentage indicates zero displayed labels.
+- [Temporal metrics](transition_metrics.py) count changes only between adjacent eligible samples with equal ground truth, using every intervening frame. The primary **transition detection** window ends at the earliest of 150 frames after the change, the frame before a new label or excluded sample, and the end of the annotated video. This window stays fixed across timeouts. Four changes across unlabelable gaps are excluded, leaving 50 transitions.
+
+## Run the video pipeline separately
+
+Install the vision dependencies with `python -m pip install -r requirements.txt` in a virtual environment. Supply a compatible fine-tuned YOLOv8m checkpoint and footage you are authorized to use. The repository does not distribute either broadcast clip or the checkpoint. The archived evaluation used the original fine-tuned detector, with YOLO image size 640, confidence 0.15 and class-wise NMS IoU 0.60. The recorded SNGS-009 environment included Ultralytics 8.4.60 and PyTorch 2.5.1+cu121.
+
+| Profile | Input used in the paper | Candidate generation |
+|---|---|---|
+| `primary` (default) | 3,670 frames at 30 fps | ByteTrack receives the NMS output directly. Only the player class enters team assignment. |
+| `sngs-009` | 621 frames at 25 fps, source frames 20–640 inclusive from the [SoccerNet-GSR 2025 challenge split](https://huggingface.co/datasets/SoccerNet/SN-GSR-2025) | [Player deduplication](player_dedup.py) before tracking and [referee filtering](referee_filter.py) after tracking, before team assignment. |
+
+The SNGS-009 command expects the already trimmed segment. Local frame 1 maps to source frame 20. Both pipelines use jersey clustering, voting, and spatial k-means on image coordinates to group outfield players into three lines. The two additional filters and viewing conditions differ between clips. Compare the memory settings within each clip. Some primary scenes overlap with detector fine-tuning data.
+
 ```bash
-# Evaluate formation metrics
-python evaluate_formation.py
-
-# Inspect error taxonomy
-python investigasi_fa.py
+python ar_taktik.py --profile primary --video video_utama.mp4 --weights best.pt --output-dir runs/primary
+python ar_taktik.py --profile sngs-009 --video SNGS-009.mp4 --weights best.pt --output-dir runs/sngs009
+python evaluate_formation.py --log runs/primary/log_formasi_per_frame.csv --gt gt_template.csv
+python investigasi_fa.py --log runs/primary/log_formasi_per_frame.csv --gt gt_template.csv
 ```
 
----
+Use a fresh output directory. Add `--log-only` to skip AVI encoding, `--limit 30` for a short test, or `--timeout-seconds 5` for the historical setting. The two primary analysis commands always replay four-second memory from raw candidates, even when the input log contains an older output column. They write to `runs/primary_metrics` by default. [gt_template.csv](gt_template.csv) is specific to the original primary clip and its team IDs. Check team mapping when generating a new stream.
 
-## ⚠️ Known Limitations & Future Work
+The primary candidate code is preserved at [3758a60](https://github.com/chestayurcel/Tactical-Video-Overlay--Automated-Football-Formation-Recognition/tree/3758a603830b547bf8aead91cbf64562d628a285). The SNGS-009 filter implementation is preserved at [9c029ed](https://github.com/chestayurcel/Tactical-Video-Overlay--Automated-Football-Formation-Recognition/tree/9c029ed4645e3f10b53be05bac291476ecd6487d). The original SNGS-009 runner used the trimmed video and set the five-second memory timeout to 125 frames. The current entry point derives the timeout from the actual frame rate.
 
-* **Fixed $k=3$ Line Clustering:** The system models formations into three horizontal corridors (Defense, Midfield, Attack). Four-line formations (e.g., `4-2-3-1` or `4-1-4-1`) have their midfield layers consolidated ($n_m = 5$). Future work will investigate dynamic cluster validation (e.g., Silhouette Score or Gap Statistic).
-* **Extreme High-Press Compression:** During whole-team high presses where only 1 defender remains in the defensive third, the $n_b \ge 3$ dictionary gate conservatively holds or emits `UNKNOWN`.
-* **Perspective Distortions:** The pipeline operates on broadcast perspective without homography bird's-eye projection. Integrating planar homography or pitch keypoint registration will further refine line boundary assignments.
+## Tests
 
----
-
-## 📖 Citation
-
-If you find this work or code useful in your research, please cite:
-
-```bibtex
-@article{alghifari2026deep,
-  title={Deep Learning-Based Tactical Analysis: Automated Formation Recognition from Football Match Footage},
-  author={Al Ghifari, Nasy’an Taufiq and Zebada, Chesta Yurcel},
-  journal={Department of Information Technology, Universitas Muhammadiyah Yogyakarta},
-  year={2026}
-}
+```bash
+# Standard library only
+python -m unittest test_journal_replay test_transition_metrics
+# With vision dependencies
+python -m unittest test_player_dedup test_referee_filter
 ```
 
----
+## Attribution
 
-## 👨‍💻 Authors & Acknowledgements
-* **Nasy'an Taufiq Al Ghifari** — *Universitas Muhammadiyah Yogyakarta* (nasyan.taufiq@umy.ac.id)
-* **Chesta Yurcel Zebada** — *Universitas Muhammadiyah Yogyakarta* (chesta.yurcel.ft23@mail.umy.ac.id)
+To cite the code, use Chesta Yurcel Zebada and Nasy'an Taufiq Al Ghifari (2026), *Tactical Video Overlay*, version [`sivp-replay-v1`](https://github.com/chestayurcel/Tactical-Video-Overlay--Automated-Football-Formation-Recognition/tree/sivp-replay-v1).
 
-*Special thanks to Alfonso Secretaría Técnica for the open-source `football-tactical` dataset on Roboflow Universe, and the creators of YOLOv8 (Ultralytics) and ByteTrack.*
+The project uses Ultralytics YOLOv8, ByteTrack, OpenCV, and scikit-learn. We thank Alfonso Secretaría Técnica for the [football-tactical dataset, version 4](https://universe.roboflow.com/alfonso-secretara-tcnica/football-tactical/dataset/4) on Roboflow Universe.
+
+[![License: CC BY 4.0](https://img.shields.io/badge/License-CC_BY_4.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
+
+Third-party datasets, software, and broadcast material have their own terms.

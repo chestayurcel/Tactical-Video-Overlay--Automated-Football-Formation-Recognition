@@ -62,3 +62,15 @@ ar_taktik_backup_*.py
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# Private manuscript, archived runs, temporary proofs and local diagnostics
+/output/
+/revisions/
+/tmp/
+/KONTEKS_REVISI_PAPER.md
+/rincian_tdr.csv
+/rincian_ulcr.csv
+/transisi_tdr_dikecualikan.csv
+ESM_1.zip
+.env
+.env.*

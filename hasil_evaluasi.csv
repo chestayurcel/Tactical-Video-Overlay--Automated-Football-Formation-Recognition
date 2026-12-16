@@ -1,14 +1,4 @@
-=== STATISTIK GROUND TRUTH ===
-instance_valid_V,1258
-
-=== HASIL METRIK ===
-konfigurasi,instance_valid,FA_exact_%,FA_near_%,Coverage_%,FA_cov_%,ULCR_per100fr,SLF_%,transisi_GT,TDR_%,delay_rata2_frame
-Dengan Temporal Memory (usulan),1258,26.9,75.0,98.1,27.5,2.0,45.4,54,29.6,0.0
-Tanpa Memory (instantaneous decoding),1258,14.2,48.5,100.0,14.2,16.27,24.0,54,16.7,0.1
-
-=== DISTRIBUSI STATUS ===
-hold,605
-init,1
-latch,607
-unknown,23
-update,22
+konfigurasi,instance_valid,FA_exact_%,FA_near_%,Coverage_%,FA_cov_%,ULCR_per100fr,ULCR_jumlah_perubahan,ULCR_jumlah_interval_bingkai,SLF_%,transisi_GT,transisi_terdeteksi,transisi_lintas_UNLABELABLE_dikecualikan,TDR_%,delay_rata2_frame
+Instantaneous decoding,1258,14.2,42.8,100.0,14.2,16.26,717,4409,24.0,50,24,4,48.0,25.5
+Validation only,1258,14.2,39.4,49.8,28.5,8.62,380,4409,24.0,50,24,4,48.0,25.5
+Validation + memory (4 s),1258,26.9,75.0,97.5,27.7,2.04,90,4409,44.8,50,27,4,54.0,18.6
