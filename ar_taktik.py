@@ -5,6 +5,8 @@ import time
 from collections import deque, Counter
 from ultralytics import YOLO
 from sklearn.cluster import KMeans
+from player_dedup import filter_duplicate_players
+from referee_filter import TemporalRefereeFilter
 
 # =========================================================
 # KONFIGURASI
@@ -90,6 +92,7 @@ def selaraskan_identitas(centroids_baru, centroids_lama):
 # =========================================================
 print("=== MEMULAI AR OVERLAY: DETEKSI FORMASI OTOMATIS (v5) ===")
 model = YOLO('runs/detect/runs/detect/Hasil_Finetune/Model_Dengan_Wasit-3/weights/best.pt')
+model.add_callback("on_predict_postprocess_end", filter_duplicate_players)
 
 video_path = 'video_utama.mp4'
 cap = cv2.VideoCapture(video_path)
@@ -107,6 +110,7 @@ line_history = {}                # v5: (team_id, track_id) -> deque lini ordinal
 last_voted_line = {}             # v5: memori tie-break (histeresis)
 
 memori = {0: TemporalMemory(), 1: TemporalMemory()}
+filter_wasit = TemporalRefereeFilter()
 
 log_file = open(LOG_CSV, 'w', newline='')
 log_writer = csv.writer(log_file)
@@ -127,19 +131,22 @@ while cap.isOpened():
 
     player_colors = []
     player_data = []
+    player_brightness = []
+    player_boxes = []
+    referee_predictions = []
     goalkeeper_data = []
 
     if results.boxes is not None:
         for box in results.boxes:
             cls_name = model.names[int(box.cls[0])]
-            if cls_name == 'referee':
+            if cls_name not in ('player', 'referee', 'goalkeeper'):
                 continue
             x1, y1, x2, y2 = map(int, box.xyxy[0])
             w, h = x2 - x1, y2 - y1
             foot_x, foot_y = int((x1 + x2) / 2), int(y2)
             tid = int(box.id[0]) if box.id is not None else None
 
-            if cls_name == 'player':
+            if cls_name in ('player', 'referee'):
                 yy1 = y1 + int(h * 0.25)
                 yy2 = y1 + int(h * 0.65)
                 if yy2 - yy1 < 2:
@@ -148,9 +155,20 @@ while cap.isOpened():
                 if roi.size > 0:
                     color = ekstraksi_warna_invarian(roi)
                     player_colors.append(color)
+                    player_brightness.append(float(np.max(roi, axis=2).mean()) / 255)
+                    player_boxes.append((x1, y1, x2, y2))
                     player_data.append({'foot': (foot_x, foot_y), 'tid': tid})
+                    referee_predictions.append(cls_name == 'referee')
             elif cls_name == 'goalkeeper':
                 goalkeeper_data.append({'foot': (foot_x, foot_y)})
+
+        pemain, indeks_wasit = filter_wasit.update(
+            player_colors, [p['foot'] for p in player_data], referee_predictions,
+            player_brightness, [p['tid'] for p in player_data], player_boxes
+        )
+        posisi_wasit = player_data[indeks_wasit]['foot'] if indeks_wasit is not None else None
+        player_colors = [color for color, masuk in zip(player_colors, pemain) if masuk]
+        player_data = [data for data, masuk in zip(player_data, pemain) if masuk]
 
         # --- PELATIHAN / ADAPTASI CENTROID TIM ---
         if len(player_colors) >= 2 and not is_team_model_trained:
@@ -285,6 +303,12 @@ while cap.isOpened():
             gfx, gfy = gk['foot']
             cv2.ellipse(frame, (gfx, gfy), (24, 10), 0, 0, 360, (0, 0, 0), 3)
             cv2.ellipse(frame, (gfx, gfy), (22, 8), 0, 0, 360, (0, 255, 255), 2)
+
+        if posisi_wasit is not None:
+            fx, fy = posisi_wasit
+            cv2.ellipse(frame, (fx, fy), (22, 8), 0, 0, 360, (255, 255, 255), 2)
+            cv2.putText(frame, 'Wasit', (max(0, fx - 22), max(16, fy - 12)),
+                        cv2.FONT_HERSHEY_DUPLEX, 0.55, (255, 255, 255), 1, cv2.LINE_AA)
 
     out_video.write(frame)
 
